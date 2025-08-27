@@ -1,0 +1,4 @@
+﻿<resources>
+    <!-- Simple Material3 app theme for the launcher Activity -->
+    <style name="Theme.SigmaMobil" parent="Theme.Material3.DayNight.NoActionBar"/>
+</resources>

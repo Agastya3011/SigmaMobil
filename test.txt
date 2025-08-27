@@ -1,0 +1,249 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Network / internet -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Camera / media (modern perms) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- For API 33+ prefer READ_MEDIA_IMAGES; keep READ_EXTERNAL_STORAGE for older devices -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <!-- WRITE_EXTERNAL_STORAGE is deprecated; restrict to pre-Android 10 if still needed -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+
+    <!-- Notifications (runtime on 33+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:name=".SigmaSocialApplication"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.SigmaSocial"
+        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config"
+        tools:targetApi="31">
+
+        <!-- SINGLE launcher activity (keep this one) -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.SigmaSocial"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Auth callback deep link (keep only ONE of these) -->
+        <activity
+            android:name=".ui.screens.AuthCallbackActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="sigmasocial"
+                    android:host="auth" />
+            </intent-filter>
+        </activity>
+
+        <!-- File provider for camera/gallery -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+    </application>
+</manifest>
+package com.sigmasocial.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.sigmasocial.app.ui.theme.SigmaSocialTheme
+import com.sigmasocial.app.ui.screens.HomeScreen
+import com.sigmasocial.app.ui.screens.ProfileScreen
+import com.sigmasocial.app.ui.screens.MessagesScreen
+import com.sigmasocial.app.ui.screens.PostScreen
+import com.sigmasocial.app.ui.components.BottomNavigationBar
+import com.sigmasocial.app.ui.components.TopNavigationBar
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.navigation.compose.hiltViewModel
+import dagger.hilt.android.AndroidEntryPoint
+import com.sigmasocial.app.viewmodel.AuthViewModel
+import com.sigmasocial.app.ui.screens.LoginScreen
+
+@AndroidEntryPoint
+class MainActivity : ComponentActivity() {
+    private lateinit var viewModel: MainViewModel
+    
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        
+        val repository = Repository()
+        viewModel = ViewModelProvider(this, MainViewModelFactory(repository))[MainViewModel::class.java]
+        
+        // Load initial data
+        viewModel.loadPosts()
+        viewModel.loadUsers()
+        
+        setContent {
+            SocialMediaAppTheme {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    MainScreen(viewModel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MainScreen(viewModel: MainViewModel) {
+    val posts by viewModel.posts.observeAsState(emptyList())
+    val users by viewModel.users.observeAsState(emptyList())
+    val loading by viewModel.loading.observeAsState(false)
+    val error by viewModel.error.observeAsState()
+    
+    LaunchedEffect(error) {
+        error?.let {
+            // Handle error (show snackbar, etc.)
+            viewModel.clearError()
+        }
+    }
+    
+    if (loading) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator()
+        }
+    } else {
+        // Your existing UI code, but now using real data from posts and users
+        LazyColumn {
+            items(posts) { post ->
+                PostCard(
+                    post = post,
+                    onLike = { viewModel.voteOnPost(post.id, 1) },
+                    onDislike = { viewModel.voteOnPost(post.id, -1) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SigmaSocialAppWithAuth() {
+    val authViewModel: AuthViewModel = viewModel()
+    val isAuthenticated by authViewModel.isAuthenticated.collectAsState()
+
+    if (isAuthenticated) {
+        SigmaSocialApp()
+    } else {
+        LoginScreen(
+            navController = rememberNavController(),
+            viewModel = authViewModel
+        )
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SigmaSocialApp() {
+    val navController = rememberNavController()
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    Scaffold(
+        topBar = {
+            TopNavigationBar(
+                title = "For You",
+                onMenuClick = { /* Handle menu */ },
+                onNotificationClick = { /* Handle notifications */ }
+            )
+        },
+        bottomBar = {
+            BottomNavigationBar(
+                selectedTab = selectedTab,
+                onTabSelected = { index ->
+                    selectedTab = index
+                    when (index) {
+                        0 -> navController.navigate("home")
+                        1 -> navController.navigate("messages")
+                        2 -> navController.navigate("post")
+                        3 -> navController.navigate("profile")
+                    }
+                }
+            )
+        }
+    ) { paddingValues ->
+        NavHost(
+            navController = navController,
+            startDestination = "home",
+            modifier = Modifier.padding(paddingValues)
+        ) {
+            composable("home") {
+                HomeScreen(
+                    navController = navController,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            composable("messages") {
+                MessagesScreen(
+                    navController = navController,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            composable("post") {
+                PostScreen(
+                    navController = navController,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            composable("profile") {
+                ProfileScreen(
+                    navController = navController,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+fun SigmaSocialAppPreview() {
+    SigmaSocialTheme {
+        SigmaSocialApp()
+    }
+}
